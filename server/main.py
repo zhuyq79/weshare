@@ -1,21 +1,32 @@
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
-from server.acl import PathAccessError
 from server.admin_routes import router as admin_router
+from server.auth import purge_refresh_tokens
 from server.bootstrap import bootstrap_admin, ensure_data_root
 from server.config import get_settings, load_settings
 from server.database import init_db
+from server.discovery import BonjourAdvertiser
+from server.multipart import sweep_expired_sessions
+from server.routes import API_VERSION
 from server.routes import router as api_router
+from server.tls import cert_fingerprint_sha256
+
+log = logging.getLogger("weshare")
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+APP_VERSION = "1.1.0"
 
 
 def _client_allowed(client_ip: str, allowlist: list) -> bool:
@@ -37,6 +48,48 @@ def _client_allowed(client_ip: str, allowlist: list) -> bool:
     return False
 
 
+def _run_sweep() -> None:
+    try:
+        sweep_expired_sessions()
+        purge_refresh_tokens()
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("maintenance sweep failed: %s", exc)
+
+
+async def _sweeper(interval_minutes: int) -> None:
+    interval = max(1, interval_minutes) * 60
+    while True:
+        await asyncio.sleep(interval)
+        await run_in_threadpool(_run_sweep)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    init_db()
+    ensure_data_root()
+    bootstrap_admin()
+    _run_sweep()
+
+    fp = cert_fingerprint_sha256(settings)
+    if fp:
+        log.info("TLS certificate SHA-256 fingerprint: %s", fp)
+        print(f"TLS certificate SHA-256 fingerprint: {fp}")
+
+    advertiser = BonjourAdvertiser(settings, api_version=API_VERSION, fingerprint=fp)
+    await run_in_threadpool(advertiser.start)
+    sweeper = asyncio.create_task(_sweeper(settings.cleanup_interval_minutes))
+    try:
+        yield
+    finally:
+        sweeper.cancel()
+        try:
+            await sweeper
+        except (asyncio.CancelledError, Exception):
+            pass
+        await run_in_threadpool(advertiser.stop)
+
+
 def create_app() -> FastAPI:
     load_settings()
     settings = get_settings()
@@ -44,7 +97,8 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Home Fileshare",
         description="LAN photo/video file server with per-user folder ACLs",
-        version="1.0.0",
+        version=APP_VERSION,
+        lifespan=lifespan,
     )
 
     app.add_middleware(
@@ -80,12 +134,6 @@ def create_app() -> FastAPI:
             response.headers["Expires"] = "0"
         return response
 
-    @app.on_event("startup")
-    async def startup():
-        init_db()
-        ensure_data_root()
-        bootstrap_admin()
-
     app.include_router(api_router)
     app.include_router(admin_router, prefix="/api/v1")
 
@@ -103,6 +151,7 @@ def main():
 
     from server.tls import ensure_server_cert
 
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     load_settings()
     s = get_settings()
 

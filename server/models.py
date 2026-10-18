@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import List, Optional
 
 
@@ -54,12 +55,18 @@ class UploadSession:
     total_parts: int
     parts_received: List[int]
     status: str
+    expires_at: datetime
+    if_exists: str = "rename"
 
     @classmethod
     def from_row(cls, row) -> "UploadSession":
         import json
 
         parts = json.loads(row["parts_received"])
+        expires = datetime.fromisoformat(row["expires_at"])
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        keys = row.keys()
         return cls(
             upload_id=row["upload_id"],
             user_id=row["user_id"],
@@ -71,4 +78,6 @@ class UploadSession:
             total_parts=row["total_parts"],
             parts_received=parts,
             status=row["status"],
+            expires_at=expires,
+            if_exists=row["if_exists"] if "if_exists" in keys else "rename",
         )

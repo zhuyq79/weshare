@@ -2,16 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from passlib.context import CryptContext
-
+from server.auth import hash_password
 from server.config import get_settings
-from server.database import db_cursor, get_db
-
-_pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-
-def hash_password(password: str) -> str:
-    return _pwd.hash(password)
+from server.database import db_cursor, init_db
 
 
 def ensure_data_root() -> Path:
@@ -24,7 +17,7 @@ def ensure_data_root() -> Path:
 def bootstrap_admin() -> None:
     settings = get_settings()
     ensure_data_root()
-    get_db()
+    init_db()
 
     with db_cursor() as cur:
         cur.execute("SELECT COUNT(*) AS c FROM users")

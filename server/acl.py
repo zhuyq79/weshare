@@ -4,9 +4,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from server.config import get_settings
 from server.database import db_cursor
 from server.models import FolderGrant, User
+
+# Server-side working directories living inside data_root. Never listed and
+# never addressable through a logical path.
+RESERVED_DIRS = frozenset({".uploads", ".thumbs"})
 
 
 class PathAccessError(Exception):
@@ -34,6 +37,8 @@ def _normalize_logical(path: str) -> str:
             continue
         if seg == "..":
             raise PathAccessError("Path traversal not allowed", 400)
+        if seg in RESERVED_DIRS:
+            raise PathAccessError("Reserved path", 403)
         parts.append(seg)
     return "/" + "/".join(parts) if parts else "/"
 
@@ -85,16 +90,6 @@ def resolve_path(
         relative = suffix
 
     physical_base = Path(best.physical_path).resolve()
-    settings = get_settings()
-    data_root = settings.data_root_path
-
-    try:
-        physical_base.relative_to(data_root)
-    except ValueError:
-        if physical_base != data_root and not str(physical_base).startswith(
-            str(data_root)
-        ):
-            pass
 
     target = physical_base if not relative else physical_base / relative
     target = target.resolve()

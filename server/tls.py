@@ -130,6 +130,25 @@ def generate_self_signed(
     return cert_path, key_path
 
 
+def cert_fingerprint_sha256(settings: Optional[Settings] = None) -> Optional[str]:
+    """Colon-separated uppercase hex SHA-256 of the DER certificate.
+
+    Native clients pin this value on first pairing (TOFU) instead of trusting
+    the self-signed cert's hostname/SAN, which changes whenever DHCP hands the
+    server a new address. Returns ``None`` when HTTPS is off or the cert is
+    missing.
+    """
+    s = settings or get_settings()
+    if not s.use_https or not s.tls_cert_path.is_file():
+        return None
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+
+    cert = x509.load_pem_x509_certificate(s.tls_cert_path.read_bytes())
+    digest = cert.fingerprint(hashes.SHA256())
+    return ":".join(f"{b:02X}" for b in digest)
+
+
 def ensure_server_cert(
     settings: Optional[Settings] = None,
 ) -> Optional[Tuple[str, str]]:

@@ -24,7 +24,7 @@ a = Analysis(
         (ctk_path, "customtkinter"),
     ],
     hiddenimports=[
-        "passlib.handlers.bcrypt",
+        "bcrypt",
         "server.config",
         "server.database",
         "server.tls",

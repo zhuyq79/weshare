@@ -10,6 +10,7 @@ from server.auth import hash_password, require_admin
 from server.config import get_settings
 from server.database import db_cursor
 from server.models import User
+from server.schemas import OkResponse
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -43,8 +44,14 @@ class GrantInfo(BaseModel):
     can_write: bool
 
 
+class SetGrantResponse(BaseModel):
+    ok: bool = True
+    username: str
+    logical_path: str
+
+
 @router.get("/users", response_model=List[UserInfo])
-async def list_users(_: User = Depends(require_admin)):
+def list_users(_: User = Depends(require_admin)):
     with db_cursor() as cur:
         cur.execute("SELECT id, username, is_admin FROM users ORDER BY username")
         return [
@@ -54,7 +61,7 @@ async def list_users(_: User = Depends(require_admin)):
 
 
 @router.post("/users", response_model=UserInfo)
-async def create_user(body: CreateUserRequest, _: User = Depends(require_admin)):
+def create_user(body: CreateUserRequest, _: User = Depends(require_admin)):
     with db_cursor() as cur:
         cur.execute("SELECT id FROM users WHERE username = ? COLLATE NOCASE", (body.username,))
         if cur.fetchone():
@@ -70,8 +77,8 @@ async def create_user(body: CreateUserRequest, _: User = Depends(require_admin))
     return UserInfo(id=uid, username=body.username, is_admin=body.is_admin)
 
 
-@router.put("/grants")
-async def set_grant(body: GrantRequest, _: User = Depends(require_admin)):
+@router.put("/grants", response_model=SetGrantResponse)
+def set_grant(body: GrantRequest, _: User = Depends(require_admin)):
     settings = get_settings()
     physical = Path(body.physical_path).resolve()
     data_root = settings.data_root_path.resolve()
@@ -114,11 +121,11 @@ async def set_grant(body: GrantRequest, _: User = Depends(require_admin)):
             ),
         )
 
-    return {"ok": True, "username": body.username, "logical_path": logical}
+    return SetGrantResponse(username=body.username, logical_path=logical)
 
 
 @router.get("/grants", response_model=List[GrantInfo])
-async def list_grants(_: User = Depends(require_admin)):
+def list_grants(_: User = Depends(require_admin)):
     with db_cursor() as cur:
         cur.execute(
             """
@@ -141,10 +148,10 @@ async def list_grants(_: User = Depends(require_admin)):
         ]
 
 
-@router.delete("/grants/{grant_id}")
-async def delete_grant(grant_id: int, _: User = Depends(require_admin)):
+@router.delete("/grants/{grant_id}", response_model=OkResponse)
+def delete_grant(grant_id: int, _: User = Depends(require_admin)):
     with db_cursor() as cur:
         cur.execute("DELETE FROM folder_grants WHERE id = ?", (grant_id,))
         if cur.rowcount == 0:
             raise HTTPException(404, "Grant not found")
-    return {"ok": True}
+    return OkResponse()

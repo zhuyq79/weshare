@@ -123,19 +123,29 @@ Invoke-RestMethod -Uri http://127.0.0.1:8443/api/v1/admin/grants -Method Put -He
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/v1/auth/login` | Login |
+| GET | `/api/v1/server-info` | Version, features, TLS fingerprint (no auth) |
+| POST | `/api/v1/auth/login` | Login (returns access + refresh token) |
+| POST | `/api/v1/auth/refresh` | Rotate refresh token, new access token |
+| POST | `/api/v1/auth/logout` | Revoke refresh token |
 | POST | `/api/v1/auth/register` | Register (if enabled) |
 | GET | `/api/v1/auth/me` | Current user + roots |
 | GET | `/api/v1/files?path=` | List directory |
-| GET | `/api/v1/files/download?path=` | Download file |
+| GET | `/api/v1/files/stat?path=&hash=1` | Entry metadata, optional SHA-256 |
+| GET | `/api/v1/files/thumbnail?path=&size=` | JPEG thumbnail (HEIC supported) |
+| GET | `/api/v1/files/download?path=` | Download file (Range supported) |
 | POST | `/api/v1/files/upload?path=` | Simple upload |
-| POST | `/api/v1/files/uploads` | Start parallel upload |
+| POST | `/api/v1/files/uploads` | Start parallel upload (chunk_size, if_exists) |
+| GET | `/api/v1/files/uploads/{id}` | Upload status for resume |
 | PUT | `/api/v1/files/uploads/{id}/parts/{n}` | Upload part |
-| POST | `/api/v1/files/uploads/{id}/complete` | Finish upload |
+| POST | `/api/v1/files/uploads/{id}/complete` | Finish upload (optional sha256) |
+| DELETE | `/api/v1/files/uploads/{id}` | Abort upload |
+| POST | `/api/v1/files/move` | Move / rename |
 | DELETE | `/api/v1/files?path=` | Delete file/folder |
 | POST | `/api/v1/files/mkdir?path=` | Create folder |
 
 Admin: `/api/v1/admin/users`, `/api/v1/admin/grants`.
+
+The server advertises itself over Bonjour as `_weshare._tcp` and prints its TLS certificate fingerprint at startup; see `docs/IOS_CLIENT.md` for how a native app pairs with it.
 
 Full spec: run `venv\Scripts\python scripts\export_openapi.py` → `docs/openapi.yaml`.
 

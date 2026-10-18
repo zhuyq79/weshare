@@ -12,17 +12,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Generator, List, Optional
 
-from passlib.context import CryptContext
+import bcrypt
 
 from admin_app.paths import resolved_data_root, resolved_db_path
 from server.config import Settings
 from server.database import _SCHEMA  # type: ignore[attr-defined]
 
-_pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
 
 def hash_password(password: str) -> str:
-    return _pwd.hash(password)
+    # Same $2b$ format the server's server.auth.hash_password produces.
+    raw = password.encode("utf-8")
+    if len(raw) > 72:
+        raise ValueError("Password too long (max 72 bytes)")
+    return bcrypt.hashpw(raw, bcrypt.gensalt()).decode("ascii")
 
 
 @dataclass

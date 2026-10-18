@@ -21,13 +21,26 @@ class Settings(BaseModel):
     jwt_secret: str = "change-me"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
+    # Long-lived opaque refresh tokens so native apps don't re-prompt for a
+    # password every day. Rotated on every use.
+    refresh_token_expire_days: int = 90
     bootstrap_admin_username: str = "admin"
     bootstrap_admin_password: str = "changeme"
     allow_public_registration: bool = False
     chunk_size_mb: int = 8
     mobile_chunk_size_mb: int = 1
+    # Smallest chunk a client may negotiate via InitiateUploadRequest.chunk_size.
+    min_chunk_size_mb: int = 1
     max_parallel_parts: int = 6
     upload_session_expire_hours: int = 24
+    # How often the background sweeper removes expired upload sessions.
+    cleanup_interval_minutes: int = 60
+    # Thumbnails: generated on demand, cached under data_root/.thumbs.
+    thumbnail_sizes: List[int] = Field(default_factory=lambda: [256, 512])
+    thumbnail_quality: int = 82
+    # Bonjour/mDNS advertisement so iOS/macOS clients can find the server.
+    bonjour_enabled: bool = True
+    bonjour_name: Optional[str] = None  # defaults to "<hostname> WeShare"
     ip_allowlist: List[str] = Field(default_factory=list)
     cors_origins: List[str] = Field(default_factory=lambda: ["*"])
 
@@ -42,6 +55,10 @@ class Settings(BaseModel):
     @property
     def mobile_chunk_size_bytes(self) -> int:
         return self.mobile_chunk_size_mb * 1024 * 1024
+
+    @property
+    def min_chunk_size_bytes(self) -> int:
+        return self.min_chunk_size_mb * 1024 * 1024
 
     @property
     def db_path(self) -> Path:
@@ -91,3 +108,10 @@ def get_settings() -> Settings:
     if _settings is None:
         return load_settings()
     return _settings
+
+
+def set_settings(settings: Settings) -> Settings:
+    """Replace the cached settings (used by tests and the admin app)."""
+    global _settings
+    _settings = settings
+    return settings

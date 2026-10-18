@@ -21,6 +21,9 @@ database_path: "data/fileshare.db"
 jwt_secret: "changeme"
 jwt_algorithm: "HS256"
 jwt_expire_minutes: 1440
+# Refresh tokens let the iOS/macOS app stay signed in without re-prompting
+# for a password every day. Rotated on every use; revoked by /auth/logout.
+refresh_token_expire_days: 90
 
 # First-run admin (created only if no users exist)
 bootstrap_admin_username: "admin"
@@ -30,10 +33,26 @@ bootstrap_admin_password: "changeme"
 allow_public_registration: false
 
 # Parallel multipart upload
+# chunk_size_mb is the default and maximum chunk; clients may request a
+# smaller one (down to min_chunk_size_mb) in POST /files/uploads.
 chunk_size_mb: 8
 mobile_chunk_size_mb: 1
+min_chunk_size_mb: 1
 max_parallel_parts: 6
 upload_session_expire_hours: 24
+# Expired/abandoned upload sessions are purged this often.
+cleanup_interval_minutes: 60
+
+# Thumbnails (GET /files/thumbnail): allowed sizes in px, JPEG quality.
+# Cached under <data_root>/.thumbs; delete that folder to regenerate.
+thumbnail_sizes: [256, 512]
+thumbnail_quality: 82
+
+# Bonjour / mDNS: advertise "_weshare._tcp" so the iOS/macOS app can find
+# this PC without typing an IP. Needs inbound UDP 5353 (scripts/open_firewall.ps1
+# adds that rule alongside the TCP port).
+bonjour_enabled: true
+# bonjour_name: "Living Room PC"   # default: "<hostname> WeShare"
 
 # Optional: restrict clients to LAN subnets (empty = allow all)
 # ip_allowlist:
