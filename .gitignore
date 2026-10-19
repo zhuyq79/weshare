@@ -7,3 +7,11 @@ config.yaml
 build/
 dist/
 certs/
+.DS_Store
+
+# Apple client
+apple/**/.build/
+apple/**/xcuserdata/
+apple/**/DerivedData/
+apple/**/*.xcuserstate
+apple/WeShare.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
