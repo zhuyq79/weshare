@@ -10,91 +10,66 @@ LAN photo and video server for iPhone (Safari / PWA) and future native iOS apps.
 - Simple upload for small files; **parallel chunked upload** for large videos (8 MiB chunks, up to 6 parallel connections)
 - Windows-friendly: firewall script, optional scheduled-task service
 
-## Deploy on another PC
+## Quick start (Windows, no Python needed)
 
-Full step-by-step (copy folder, config, firewall, iPhone URL, users): **[DEPLOY.md](DEPLOY.md)**
+1. Download `weshare.exe` (or build it, see below) and put it in a folder of its own, e.g. `C:\WeShare`.
+2. Double-click `weshare.exe`. The admin window opens. On the very first start it creates
+   `config.yaml`, `data\` and `certs\` next to the exe and shows the generated **admin password**
+   in a yellow banner. Copy it, then press **I saved it**.
+3. Go to **Server Control** and press **Start**. Click **Open firewall** once (UAC prompt) so phones
+   on the LAN can reach the PC.
+4. On your iPhone/iPad/Mac, install the WeShare app and let it find the server, or open the HTTPS
+   address shown in the **Connection** tab in Safari and sign in as `admin` with the generated password.
+5. Optional: **Install autostart** in Server Control registers a scheduled task that runs
+   `weshare.exe --serve` at boot, even before anyone logs in.
 
-## Quick start (Windows)
+Everything the server owns lives next to the exe (`config.yaml`, `data\files` for the shared
+files, `data\fileshare.db`, `data\jwt_secret`, `certs\`). Copy the folder to move the install;
+back it up to keep users and files. You can point `data_root` at another drive in **Settings**.
 
-1. Copy config and edit passwords:
+Full walkthrough with screenshots-in-words: **[DEPLOY.md](DEPLOY.md)**.
 
-   ```bat
-   copy config.example.yaml config.yaml
-   ```
-
-   Set `data_root` (e.g. `D:/FileShareData`), change `jwt_secret` and `bootstrap_admin_password`.
-
-2. Run:
-
-   ```bat
-   run_server.bat
-   ```
-
-3. On the same PC, open `http://127.0.0.1:8443` — sign in as `admin` / password from config.
-
-4. On iPhone (same Wi‑Fi), open `http://<PC-LAN-IP>:8443`.
-
-5. Open firewall (PowerShell **as Administrator**):
-
-   ```powershell
-   .\scripts\open_firewall.ps1 -Port 8443
-   ```
-
-## Admin app (Windows desktop)
-
-A point-and-click control panel for non-technical admins. Edit all settings,
-manage multiple users with per-folder read/write permissions, control the
-server, and see the LAN URL — no command line needed.
+### Command line
 
 ```bat
-run_admin.bat
+weshare.exe --serve                 rem headless server, config next to the exe
+weshare.exe --serve --home D:\WS    rem use another folder for config/data/certs
+weshare.exe --serve --port 9443     rem override the port from config.yaml
 ```
 
-This creates/uses the local `venv`, installs requirements, and launches the app.
-Tabs:
+`WESHARE_HOME` in the environment does the same as `--home`.
 
-- **Connection** — shows `http://<PC-LAN-IP>:<port>` (large, copyable) and all network addresses.
-- **Settings** — edit `data_root` (folder picker), `host`, `port`, **Use HTTPS**, `jwt_secret`, session length, registration, chunk sizes, IP allowlist, and CORS. Saves to `config.yaml`.
+### Build `weshare.exe` yourself
+
+On a Windows PC with Python 3.10+ installed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
+```
+
+This creates a `venv`, installs `requirements.txt` + `admin_app\requirements-admin.txt`, runs
+PyInstaller with `build.spec`, and writes `dist\weshare.exe` (one file: GUI + server + web UI +
+helper scripts). `scripts\make_deploy_zip.ps1` wraps it with a quick-start note.
+
+## Running from source (developers)
+
+```bat
+run_admin.bat     rem GUI + embedded server, same as weshare.exe
+run_server.bat    rem headless server only (python -m server)
+```
+
+Both create a local `venv` on first use. The repo root is the home folder, so `config.yaml`,
+`data\` and `certs\` appear there (all gitignored).
+
+## Admin app
+
+A point-and-click control panel. Tabs:
+
+- **Connection** — the first-run admin password banner, the LAN URL (large, copyable) and all network addresses.
+- **Settings** — `data_root` (folder picker), `host`, `port`, **Use HTTPS**, session length, registration, chunk sizes, IP allowlist, CORS. Saves to `config.yaml`. The session secret is managed by the server; **Reset…** regenerates it, which signs everyone out.
 - **Users** — add/delete users, change passwords, promote/demote admins. Works even when the server is stopped (writes directly to SQLite).
-- **Grants** — give each user a logical path mapped to a physical folder under `data_root`, with Read/Write checkboxes.
-- **Server Control** — Start/Stop/Restart the server, view live logs, open the firewall, install/uninstall the Windows service, open the data folder or `config.yaml`.
-
-### Build a packaged `.exe` (optional)
-
-Run these from the project root **inside the venv** (the bare `pyinstaller`
-command will not be found otherwise):
-
-```bat
-venv\Scripts\activate
-pip install -r admin_app\requirements-admin.txt
-venv\Scripts\python.exe -m PyInstaller admin_app\build_exe.spec --noconfirm
-```
-
-Output: `dist\HomeFileshareAdmin.exe`.
-
-### What the `.exe` needs to run
-
-`HomeFileshareAdmin.exe` is **only the admin control panel** — it does not
-contain the server. When you click **Start**, it runs the real server using
-the project's `venv` Python against the on-disk `server\` code. The exe locates
-the install by searching upward from its own location for the folder that
-contains `server\main.py`, so keep it inside the project (leaving it in
-`dist\` works too).
-
-The install folder must contain:
-
-| Item | Purpose |
-|------|---------|
-| `server\` | The FastAPI/uvicorn backend that is launched. Required. |
-| `venv\` | Python environment with server deps. Run `run_server.bat` once to create it. Required. |
-| `web\` | Browser/phone client UI. Required for the web GUI. |
-| `config.yaml` | Settings; auto-created from `config.example.yaml` if missing. |
-| `data\` | Holds `fileshare.db` (users/grants); created automatically. |
-| your `data_root` | Where shared files are stored (any path you set in Settings). |
-| `scripts\` | Optional; only for the firewall and service buttons. |
-
-The exe is not a self-contained server you can copy to a fresh PC on its own —
-it manages a local install that already has `server\` and `venv\`.
+- **Grants** — give each user a logical path mapped to a physical folder, with Read/Write checkboxes.
+- **Server Control** — Start/Stop/Restart the embedded server, live logs (the TLS fingerprint is printed there), open the firewall, install/uninstall autostart, open the data folder or `config.yaml`.
 
 ## Admin: second user and folder
 
@@ -160,23 +135,17 @@ Native iOS notes: [docs/IOS_CLIENT.md](docs/IOS_CLIENT.md).
 - Tune in `config.yaml`: `chunk_size_mb` (8–16), `max_parallel_parts` (4–6).
 - Large videos use parallel upload automatically in the web UI.
 
-## Run as Windows service
+## Run at boot (Windows scheduled task)
 
-Runs as a Windows Scheduled Task that starts the server at boot. No extra
-tools required.
+Press **Install autostart** in the admin app, or as Administrator:
 
-1. Create venv via `run_server.bat` once.
-2. As Administrator:
+```powershell
+.\scripts\install_service.ps1 -Port 8443 -InstallDir C:\WeShare
+```
 
-   ```powershell
-   .\scripts\install_service.ps1 -Port 8443
-   ```
-
-   To remove it later (also as Administrator):
-
-   ```powershell
-   .\scripts\uninstall_service.ps1
-   ```
+The task runs `weshare.exe --serve --home C:\WeShare --port 8443` as SYSTEM at startup.
+Remove it with `.\scripts\uninstall_service.ps1`. Developers can pass
+`-Exe <python.exe> -ExeArgs "-m server"` to run from source instead.
 
 ## HTTPS (iPhone "Save to Photos")
 
@@ -184,8 +153,7 @@ Saving photos/videos straight into the iPhone **Photos** app goes through the
 iOS Share Sheet, which browsers expose **only over HTTPS** (a secure context).
 Enable it with the **Use HTTPS** switch in the admin app, or set
 `use_https: true` in `config.yaml`. A self-signed certificate covering the PC's
-LAN IPs is generated automatically on start (or run
-`venv\Scripts\python scripts\generate_cert.py`).
+LAN IPs is generated automatically on first start.
 
 On the iPhone, open `https://<PC-LAN-IP>:8443` and trust the certificate once
 (**Settings → General → VPN & Device Management**, then **Certificate Trust
@@ -196,7 +164,8 @@ Files app instead of offering one-tap "Save to Photos".
 
 ## Security
 
-- Change default admin password and `jwt_secret` before use.
+- Change the default admin password before use.
+- The token signing secret lives in `data/jwt_secret` (auto-generated, random, never in `config.yaml`). Back up `data/` if you want sessions to survive a reinstall; delete the file to force every user to log in again.
 - Use `ip_allowlist` in config to limit to LAN subnets.
 - Do not port-forward to the internet without VPN (e.g. Tailscale).
 - HTTP is acceptable on a trusted LAN; enable `use_https` for stricter setups
@@ -205,13 +174,17 @@ Files app instead of offering one-tap "Save to Photos".
 ## Project layout
 
 ```
-fileshare/
-  server/          # FastAPI backend (TLS helper in tls.py)
-  web/             # Safari PWA client
-  scripts/         # Firewall, service, OpenAPI export, cert generation
+weshare/
+  weshare.py       # Entry point: GUI by default, --serve for the headless server
+  build.spec       # PyInstaller spec for the single weshare.exe
+  server/          # FastAPI backend (paths.py = home/bundle dirs, bootstrap.py = first start)
+  admin_app/       # customtkinter admin GUI
+  web/             # Safari PWA client (bundled into the exe)
+  scripts/         # build_exe, firewall, autostart, OpenAPI export (bundled into the exe)
+  apple/           # iOS / macOS client (SwiftUI)
   docs/            # OpenAPI + iOS guide
-  config.yaml      # Local config (gitignored)
-  certs/           # Self-signed TLS cert/key when use_https (gitignored)
+  config.yaml      # Generated on first start (gitignored)
+  data/, certs/    # Generated on first start (gitignored)
 ```
 
 ## License

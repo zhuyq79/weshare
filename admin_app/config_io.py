@@ -6,42 +6,33 @@ preserves the dict round-trip so unrelated keys are not lost.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 import yaml
 
-from admin_app.paths import install_root
-from server.config import Settings
-
-REPO_ROOT = install_root()
-CONFIG_PATH = REPO_ROOT / "config.yaml"
-EXAMPLE_PATH = REPO_ROOT / "config.example.yaml"
+from server.config import Settings, read_config_file, set_settings
+from server.paths import config_path
 
 
 def ensure_config_exists() -> Path:
-    """Copy ``config.example.yaml`` to ``config.yaml`` if missing."""
-    if not CONFIG_PATH.exists() and EXAMPLE_PATH.exists():
-        shutil.copyfile(EXAMPLE_PATH, CONFIG_PATH)
-    return CONFIG_PATH
+    """Create config.yaml with generated defaults if it does not exist yet."""
+    from server.bootstrap import ensure_config
+
+    ensure_config()
+    return config_path()
 
 
 def load_raw() -> Dict[str, Any]:
     ensure_config_exists()
-    if not CONFIG_PATH.exists():
-        return {}
-    with open(CONFIG_PATH, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
-    if not isinstance(data, dict):
-        raise ValueError("config.yaml must be a mapping at the top level")
-    return data
+    return read_config_file(config_path())
 
 
 def load_settings() -> Settings:
     """Load and validate settings via the server's :class:`Settings` model."""
-    raw = load_raw()
-    return Settings(**raw)
+    settings = Settings(**load_raw())
+    set_settings(settings)
+    return settings
 
 
 def save_settings(values: Dict[str, Any]) -> Settings:
@@ -54,8 +45,12 @@ def save_settings(values: Dict[str, Any]) -> Settings:
     existing = load_raw()
     merged: Dict[str, Any] = dict(existing)
     merged.update(settings.model_dump())
+    # The signing secret is server-managed (data/jwt_secret); drop the
+    # legacy key so it no longer lingers in config.yaml.
+    merged.pop("jwt_secret", None)
 
-    tmp = CONFIG_PATH.with_suffix(".yaml.tmp")
+    path = config_path()
+    tmp = path.with_suffix(".yaml.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         yaml.safe_dump(
             merged,
@@ -64,13 +59,16 @@ def save_settings(values: Dict[str, Any]) -> Settings:
             default_flow_style=False,
             allow_unicode=True,
         )
-    tmp.replace(CONFIG_PATH)
+    tmp.replace(path)
+    set_settings(settings)
     return settings
 
 
 def db_path_for(settings: Optional[Settings] = None) -> Path:
     """Return the absolute SQLite path for the given (or loaded) settings."""
-    from admin_app.paths import resolved_db_path
-
     s = settings or load_settings()
-    return resolved_db_path(s)
+    return s.db_path
+
+
+# Backwards-compatible module attribute used by the GUI for display.
+CONFIG_PATH = config_path()

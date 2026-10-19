@@ -13,6 +13,7 @@ from jose import JWTError, jwt
 from server.config import get_settings
 from server.database import db_cursor
 from server.models import User
+from server.secrets import get_jwt_secret
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -48,14 +49,14 @@ def create_access_token(user_id: int, username: str, is_admin: bool) -> str:
         "admin": is_admin,
         "exp": expire,
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return jwt.encode(payload, get_jwt_secret(), algorithm=settings.jwt_algorithm)
 
 
 def decode_token(token: str) -> dict:
     settings = get_settings()
     try:
         return jwt.decode(
-            token, settings.jwt_secret, algorithms=[settings.jwt_algorithm]
+            token, get_jwt_secret(), algorithms=[settings.jwt_algorithm]
         )
     except JWTError as e:
         raise HTTPException(

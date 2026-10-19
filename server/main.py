@@ -14,18 +14,17 @@ from starlette.concurrency import run_in_threadpool
 
 from server.admin_routes import router as admin_router
 from server.auth import purge_refresh_tokens
-from server.bootstrap import bootstrap_admin, ensure_data_root
+from server.bootstrap import bootstrap_install
 from server.config import get_settings, load_settings
-from server.database import init_db
 from server.discovery import BonjourAdvertiser
 from server.multipart import sweep_expired_sessions
+from server.paths import home_dir, web_dir
 from server.routes import API_VERSION
 from server.routes import router as api_router
 from server.tls import cert_fingerprint_sha256
 
 log = logging.getLogger("weshare")
 
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 APP_VERSION = "1.1.0"
 
 
@@ -65,10 +64,8 @@ async def _sweeper(interval_minutes: int) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings = get_settings()
-    init_db()
-    ensure_data_root()
-    bootstrap_admin()
+    settings = bootstrap_install()
+    log.info("home directory: %s", home_dir())
     _run_sweep()
 
     fp = cert_fingerprint_sha256(settings)
@@ -137,8 +134,9 @@ def create_app() -> FastAPI:
     app.include_router(api_router)
     app.include_router(admin_router, prefix="/api/v1")
 
-    if WEB_DIR.is_dir():
-        app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+    web = web_dir()
+    if web.is_dir():
+        app.mount("/", StaticFiles(directory=str(web), html=True), name="web")
 
     return app
 
@@ -146,32 +144,11 @@ def create_app() -> FastAPI:
 app = create_app()
 
 
-def main():
-    import uvicorn
+def main(argv=None):
+    """Run the server; see :mod:`server.cli` for options."""
+    from server.cli import main as cli_main
 
-    from server.tls import ensure_server_cert
-
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    load_settings()
-    s = get_settings()
-
-    kwargs = dict(
-        host=s.host,
-        port=s.port,
-        reload=False,
-        timeout_keep_alive=600,
-    )
-
-    ssl_files = ensure_server_cert(s)
-    if ssl_files:
-        cert_file, key_file = ssl_files
-        kwargs["ssl_certfile"] = cert_file
-        kwargs["ssl_keyfile"] = key_file
-        print(f"HTTPS enabled on https://{s.host}:{s.port} (cert: {cert_file})")
-    else:
-        print(f"HTTP on http://{s.host}:{s.port} (use_https is off)")
-
-    uvicorn.run("server.main:app", **kwargs)
+    cli_main(argv)
 
 
 if __name__ == "__main__":

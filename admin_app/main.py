@@ -149,8 +149,28 @@ class AdminApp(ctk.CTk):
             text_color=("gray40", "gray60"),
         ).grid(row=1, column=0, sticky="w", pady=(0, 16))
 
+        # First-run banner with the generated admin password. Hidden once the
+        # user dismisses it (the marker file is removed).
+        self.first_run_frame = ctk.CTkFrame(f, fg_color=("#fff4ce", "#4a3f14"))
+        self.first_run_frame.grid_columnconfigure(0, weight=1)
+        self.first_run_label = ctk.CTkLabel(
+            self.first_run_frame, text="", justify="left", anchor="w",
+            font=ctk.CTkFont(size=14),
+        )
+        self.first_run_label.grid(row=0, column=0, padx=16, pady=(12, 6), sticky="w")
+        fr_btns = ctk.CTkFrame(self.first_run_frame, fg_color="transparent")
+        fr_btns.grid(row=1, column=0, padx=14, pady=(0, 12), sticky="w")
+        ctk.CTkButton(
+            fr_btns, text="Copy password", width=130, command=self._copy_first_run_password
+        ).grid(row=0, column=0, padx=(0, 10))
+        ctk.CTkButton(
+            fr_btns, text="I saved it", width=110, fg_color="transparent", border_width=1,
+            command=self._dismiss_first_run,
+        ).grid(row=0, column=1)
+        self._update_first_run_banner()
+
         card = ctk.CTkFrame(f)
-        card.grid(row=2, column=0, sticky="ew", pady=(0, 16))
+        card.grid(row=3, column=0, sticky="ew", pady=(0, 16))
         card.grid_columnconfigure(0, weight=1)
 
         self.url_label = ctk.CTkLabel(
@@ -177,18 +197,46 @@ class AdminApp(ctk.CTk):
 
         ctk.CTkLabel(
             f, text="All network addresses", font=ctk.CTkFont(size=16, weight="bold")
-        ).grid(row=3, column=0, sticky="w", pady=(6, 6))
+        ).grid(row=4, column=0, sticky="w", pady=(6, 6))
         self.ip_list_frame = ctk.CTkFrame(f)
-        self.ip_list_frame.grid(row=4, column=0, sticky="ew")
+        self.ip_list_frame.grid(row=5, column=0, sticky="ew")
         self.ip_list_frame.grid_columnconfigure(0, weight=1)
 
         ctk.CTkButton(
             f, text="Refresh", width=110, command=self._refresh_connection
-        ).grid(row=5, column=0, sticky="w", pady=16)
+        ).grid(row=6, column=0, sticky="w", pady=16)
 
         return f
 
+    def _update_first_run_banner(self) -> None:
+        from server.bootstrap import first_run_credentials
+
+        creds = first_run_credentials()
+        self._first_run_password = creds["admin_password"] if creds else None
+        if creds:
+            self.first_run_label.configure(
+                text=(
+                    "First start: an admin account was created for you.\n"
+                    f"Username: {creds['admin_username']}     Password: {creds['admin_password']}\n"
+                    "Sign in on your phone with these, then change the password under Users."
+                )
+            )
+            self.first_run_frame.grid(row=2, column=0, sticky="ew", pady=(0, 16))
+        else:
+            self.first_run_frame.grid_forget()
+
+    def _copy_first_run_password(self) -> None:
+        if self._first_run_password:
+            self._copy_text(self._first_run_password)
+
+    def _dismiss_first_run(self) -> None:
+        from server.bootstrap import clear_first_run
+
+        clear_first_run()
+        self._update_first_run_banner()
+
     def _refresh_connection(self) -> None:
+        self._update_first_run_banner()
         port = self.settings.port
         scheme = "https" if self.settings.use_https else "http"
         primary = network.primary_lan_ip() or "127.0.0.1"
@@ -287,20 +335,21 @@ class AdminApp(ctk.CTk):
         ).grid(row=r, column=1, sticky="w", pady=8)
         r += 1
 
-        # jwt secret with show/hide
-        add_label("JWT secret", r)
-        self._setting_vars["jwt_secret"] = tk.StringVar()
-        self._jwt_entry = ctk.CTkEntry(
-            f, textvariable=self._setting_vars["jwt_secret"], show="*"
-        )
-        self._jwt_entry.grid(row=r, column=1, sticky="ew", pady=8)
-        self._jwt_show = tk.BooleanVar(value=False)
-        ctk.CTkCheckBox(
+        # session secret: generated and kept by the server, never shown
+        add_label("Session secret", r)
+        ctk.CTkLabel(
             f,
-            text="Show",
-            variable=self._jwt_show,
-            command=self._toggle_jwt,
-            width=60,
+            text="Managed automatically (data/jwt_secret). Never shown or edited.",
+            anchor="w",
+            text_color=("gray40", "gray70"),
+        ).grid(row=r, column=1, sticky="w", pady=8)
+        ctk.CTkButton(
+            f,
+            text="Reset…",
+            width=90,
+            fg_color=("gray75", "gray30"),
+            hover_color=("gray65", "gray40"),
+            command=self._reset_session_secret,
         ).grid(row=r, column=2, padx=(8, 0))
         r += 1
 
@@ -390,8 +439,25 @@ class AdminApp(ctk.CTk):
 
         return f
 
-    def _toggle_jwt(self) -> None:
-        self._jwt_entry.configure(show="" if self._jwt_show.get() else "*")
+    def _reset_session_secret(self) -> None:
+        if not messagebox.askyesno(
+            "Reset session secret?",
+            "A new random secret will be generated. Every user and device "
+            "will be signed out and must log in again.\n\nContinue?",
+        ):
+            return
+        from server.secrets import rotate_jwt_secret
+
+        try:
+            rotate_jwt_secret(self.settings.jwt_secret_path)
+        except Exception as e:
+            messagebox.showerror("Could not reset secret", str(e))
+            return
+        if self.server.is_running():
+            self._restart_server()
+            messagebox.showinfo("Secret reset", "Secret replaced and server restarted.")
+        else:
+            messagebox.showinfo("Secret reset", "Secret replaced. It takes effect when the server starts.")
 
     def _pick_data_root(self) -> None:
         initial = self._setting_vars["data_root"].get() or str(REPO_ROOT)
@@ -406,7 +472,6 @@ class AdminApp(ctk.CTk):
         self._setting_vars["host"].set(s.host)
         self._setting_vars["port"].set(str(s.port))
         self._setting_vars["use_https"].set(s.use_https)
-        self._setting_vars["jwt_secret"].set(s.jwt_secret)
         self._setting_vars["jwt_expire_minutes"].set(str(s.jwt_expire_minutes))
         self._setting_vars["allow_public_registration"].set(
             s.allow_public_registration
@@ -430,7 +495,6 @@ class AdminApp(ctk.CTk):
             "host": self._setting_vars["host"].get().strip() or "0.0.0.0",
             "port": int(self._setting_vars["port"].get()),
             "use_https": bool(self._setting_vars["use_https"].get()),
-            "jwt_secret": self._setting_vars["jwt_secret"].get(),
             "jwt_expire_minutes": int(
                 self._setting_vars["jwt_expire_minutes"].get()
             ),
@@ -450,7 +514,6 @@ class AdminApp(ctk.CTk):
 
     def _save_settings(self) -> None:
         old_port = self.settings.port
-        old_secret = self.settings.jwt_secret
         try:
             values = self._collect_settings()
         except ValueError:
@@ -458,13 +521,6 @@ class AdminApp(ctk.CTk):
                 "Invalid input", "Port, session length, and sizes must be numbers."
             )
             return
-
-        if values["jwt_secret"] != old_secret:
-            if not messagebox.askyesno(
-                "Change JWT secret?",
-                "Changing the JWT secret will log out all current users. Continue?",
-            ):
-                return
 
         try:
             self.settings = config_io.save_settings(values)

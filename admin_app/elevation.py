@@ -8,11 +8,21 @@ operations need elevation, which we obtain by launching a single
 from __future__ import annotations
 
 import subprocess
+import sys
 
 from admin_app.paths import install_root
+from server.paths import bundle_dir, is_frozen
 
 REPO_ROOT = install_root()
-SCRIPTS_DIR = REPO_ROOT / "scripts"
+# Scripts ship inside the exe bundle (see build.spec) or live in the repo.
+SCRIPTS_DIR = bundle_dir() / "scripts"
+
+
+def _server_exe_args() -> str:
+    """PowerShell arguments naming the program that runs the headless server."""
+    if is_frozen():
+        return f"-Exe '{sys.executable}' -ExeArgs '--serve' -InstallDir '{REPO_ROOT}'"
+    return f"-Exe '{sys.executable}' -ExeArgs '-m server' -InstallDir '{REPO_ROOT}'"
 
 
 def _run_elevated(ps_command: str) -> None:
@@ -51,7 +61,7 @@ def install_service(port: int = 8443) -> None:
     if not script.is_file():
         raise FileNotFoundError(f"Missing {script}")
     cmd = (
-        f"& '{script}' -Port {int(port)}; "
+        f"& '{script}' -Port {int(port)} {_server_exe_args()}; "
         "Read-Host 'Done. Press Enter to close'"
     )
     _run_elevated(cmd)

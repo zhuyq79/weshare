@@ -1,4 +1,10 @@
-# Copy to config.yaml and adjust paths for your Windows PC.
+# Reference for every setting the server understands.
+#
+# You normally do not need this file: on first start the server writes a
+# config.yaml next to weshare.exe (or in the repo root when run from source)
+# with a generated admin password. Edit that file, or use the admin app's
+# Settings tab, then restart the server. Relative paths are relative to the
+# folder containing config.yaml.
 
 host: "0.0.0.0"
 port: 8443
@@ -11,14 +17,19 @@ use_https: true
 tls_cert_file: "certs/server.crt"
 tls_key_file: "certs/server.key"
 
-# NTFS root for all shared data (created on first run if missing)
-data_root: "D:/FileShareData"
+# Root folder for all shared files (created on first run if missing).
+# Default is data/files next to the exe; an absolute path such as
+# "D:/FileShareData" keeps the photos on another drive.
+data_root: "data/files"
 
-# SQLite database path (relative to fileshare/ or absolute)
+# SQLite database path (relative to the install folder or absolute)
 database_path: "data/fileshare.db"
 
-# JWT settings — change secret in production
-jwt_secret: "changeme"
+# Session tokens. The signing secret is NOT configured here: the server
+# generates a random one on first start and keeps it in the file below
+# (readable only by the server account). Delete that file, or use
+# "Reset session secret" in the admin app, to sign every user out.
+jwt_secret_file: "data/jwt_secret"
 jwt_algorithm: "HS256"
 jwt_expire_minutes: 1440
 # Refresh tokens let the iOS/macOS app stay signed in without re-prompting

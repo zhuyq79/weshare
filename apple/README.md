@@ -39,10 +39,11 @@ WESHARE_TEST_URL=https://192.168.1.20:8443 WESHARE_TEST_USER=admin WESHARE_TEST_
 
 1. The app lists servers found with Bonjour (`_weshare._tcp`); you can also
    type `host:port`. The Windows PC needs UDP 5353 open for discovery
-   (`scripts/open_firewall.ps1` adds the rule) and TCP 8443 for everything else.
+   (the admin app's **Open firewall** button adds it) and TCP 8443 for everything else.
 2. The app fetches `/server-info` and shows the TLS certificate fingerprint.
-   Compare it with the line the server prints at startup
-   (`TLS certificate SHA-256 fingerprint: ...`) and tap **Trust & Continue**.
+   Compare it with the line in the admin app's Server Control log
+   (`TLS certificate SHA-256 fingerprint: ...`; also printed by
+   `weshare.exe --serve`) and tap **Trust & Continue**.
    From then on the app only talks to a server presenting that exact
    certificate; no profile has to be installed on the device.
 3. Sign in. A refresh token is kept in the Keychain, so you stay signed in

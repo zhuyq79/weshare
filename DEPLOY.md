@@ -1,80 +1,73 @@
-# Deploy Home Fileshare on another Windows PC
+# Deploy WeShare on a Windows PC
 
-Use this guide to run the server on a **second PC** (with admin if possible) so your iPhone can reach it on the LAN.
+Run the server on an always-on Windows PC so phones and Macs on the LAN can
+upload and download photos. The recommended path is the single
+`weshare.exe`; running from source is covered in the appendix.
 
 ## What you need
 
 | Item | Notes |
 |------|--------|
 | Windows 10/11 PC | Always-on or on when you transfer files |
-| Python 3.11+ | [python.org](https://www.python.org/downloads/) — check **“Add python.exe to PATH”** during install |
-| Same Wi‑Fi as iPhone | PC and phone on the same home network |
-| Admin (recommended) | Only for opening firewall port 8443; app itself does not require admin |
+| `weshare.exe` | From a release, or built with `scripts\build_exe.ps1` on any Windows PC with Python |
+| Same Wi‑Fi as the phone | PC and phone on the same home network |
+| Admin (recommended) | Only for the firewall rule and autostart; the app itself does not need admin |
 
-## 1. Copy the project to the new PC
-
-Copy the whole `fileshare` folder (USB, git clone, zip, etc.) to e.g.:
+## 1. Put the exe in its own folder
 
 ```
-C:\Apps\fileshare\
+C:\WeShare\weshare.exe
 ```
 
-Required contents:
+Everything the server creates goes next to it:
 
 ```
-fileshare/
-  server/
-  web/
-  scripts/
-  requirements.txt
-  config.example.yaml
-  run_server.bat
+C:\WeShare\
+  weshare.exe
+  config.yaml          settings (generated on first start)
+  data\files\          shared photos/videos (default data_root)
+  data\fileshare.db    users and grants
+  data\jwt_secret      session signing secret
+  certs\               self-signed TLS certificate
 ```
 
-You do **not** need to copy `venv/` or `data/` from the old machine (recreate them on the new PC).
+To store files on a different drive, change `data_root` in the admin app's
+Settings tab (e.g. `D:\FileShareData`) and restart the server.
 
-## 2. Configure
+## 2. First start
 
-In PowerShell or Command Prompt:
+Double-click `weshare.exe`. The admin window opens and the **Connection** tab
+shows a yellow banner:
+
+```
+First start: an admin account was created for you.
+Username: admin     Password: Zozobvfw6Cva
+```
+
+Copy the password somewhere safe, then press **I saved it**. The same password
+is in `config.yaml` as `bootstrap_admin_password`; it is only used to create
+the very first user, so change it later under **Users** without worrying about
+the file.
+
+## 3. Start the server
+
+**Server Control → Start.** The log shows the home folder, the HTTPS address
+and the TLS fingerprint:
+
+```
+WeShare home: C:\WeShare
+HTTPS enabled on https://0.0.0.0:8443
+TLS certificate SHA-256 fingerprint: 3D:E7:B7:...
+```
+
+That fingerprint is what the iOS/macOS app asks you to confirm when pairing.
+
+Headless alternatives (no window):
 
 ```bat
-cd C:\Apps\fileshare
-copy config.example.yaml config.yaml
-notepad config.yaml
+weshare.exe --serve
+weshare.exe --serve --home D:\WeShareHome --port 9443
 ```
-
-Edit at minimum:
-
-```yaml
-host: "0.0.0.0"          # must be 0.0.0.0 for iPhone/LAN access (not 127.0.0.1)
-port: 8443
-data_root: "D:/FileShareData"   # where photos/videos are stored
-bootstrap_admin_password: "your-strong-password"
-jwt_secret: "long-random-string-at-least-32-chars"
-```
-
-Create the data folder if needed:
-
-```bat
-mkdir D:\FileShareData
-```
-
-## 3. Install and start (no admin)
-
-```bat
-cd C:\Apps\fileshare
-run_server.bat
-```
-
-First run creates `venv`, installs packages, and starts the server on **all interfaces** (`0.0.0.0:8443`).
-
-Leave this window open while testing. You should see:
-
-```
-INFO:     Uvicorn running on http://0.0.0.0:8443
-```
-
-**On the server PC:** open `http://127.0.0.1:8443` → login `admin` / your password.
 
 ## 4. Find the LAN IP (for iPhone)
 
@@ -102,15 +95,17 @@ Optional: **Add to Home Screen** for a quick app icon.
 
 If iPhone shows **connection refused** but `127.0.0.1` works on the PC, the server is fine — Windows is blocking inbound port 8443.
 
-**PowerShell as Administrator:**
+Easiest: **Server Control → Open firewall** in the admin app (UAC prompt). It
+opens TCP 8443 and UDP 5353 (Bonjour discovery for the iOS/macOS app).
+
+From the source checkout, in PowerShell as Administrator:
 
 ```powershell
-cd C:\Apps\fileshare
 Set-ExecutionPolicy -Scope Process Bypass -Force
 .\scripts\open_firewall.ps1 -Port 8443
 ```
 
-Or one line:
+Or one line (TCP only):
 
 ```powershell
 New-NetFirewallRule -DisplayName "Home Fileshare" -Direction Inbound -Protocol TCP -LocalPort 8443 -Action Allow -Profile Private,Domain
@@ -155,46 +150,30 @@ Invoke-RestMethod -Uri "$base/api/v1/admin/grants" -Method Put -Headers $h `
 
 Alice opens the same URL, logs in, and sees `/alice` for upload/download.
 
-## 7. Run at login (optional, no NSSM)
+## 7. Run at boot
 
-Without admin you cannot install a Windows service easily. Options:
-
-**A. Shortcut in Startup folder**
-
-1. Create shortcut to `C:\Apps\fileshare\run_server.bat`
-2. Win+R → `shell:startup` → paste shortcut
-
-**B. Task Scheduler (current user, no admin)**
-
-1. Task Scheduler → Create Task
-2. Trigger: At log on
-3. Action: Start program → `C:\Apps\fileshare\run_server.bat`
-4. Start in: `C:\Apps\fileshare`
-
-## 8. Run as Windows service (admin, scheduled task)
-
-If the new PC has admin (starts at boot, no logged-in user required, no
-extra downloads):
-
-1. Run once: `run_server.bat` (creates `venv`)
-2. Administrator PowerShell:
+**With admin:** press **Install autostart** in Server Control (UAC prompt), or
+in an Administrator PowerShell:
 
 ```powershell
-cd C:\Apps\fileshare
-.\scripts\install_service.ps1 -Port 8443
+cd C:\WeShare
+.\scripts\install_service.ps1 -Port 8443 -InstallDir C:\WeShare
 ```
 
-Remove it later with:
+This registers a scheduled task running `weshare.exe --serve --home C:\WeShare
+--port 8443` as SYSTEM at startup. Remove it with
+`.\scripts\uninstall_service.ps1`. (The scripts are also inside the exe; the
+admin app uses those copies.)
 
-```powershell
-.\scripts\uninstall_service.ps1
-```
+**Without admin:** create a shortcut to `weshare.exe` with target
+`C:\WeShare\weshare.exe --serve`, then Win+R → `shell:startup` → paste it. It
+starts when you log in.
 
 ## 9. Verify checklist
 
 | Step | OK? |
 |------|-----|
-| `run_server.bat` running, no errors | |
+| Server Control shows the server running, no errors in the log | |
 | PC browser: `http://127.0.0.1:8443` login works | |
 | `netstat -ano \| findstr 8443` shows `0.0.0.0:8443` | |
 | iPhone: `http://<LAN-IP>:8443` loads login page | |
@@ -207,15 +186,18 @@ Remove it later with:
 |---------|-----|
 | `127.0.0.1` works, iPhone refused | Firewall rule (section 5) or wrong IP (section 4) |
 | `172.31.x.x` does not work | That is often not your Wi‑Fi IP — use `ipconfig` Wi‑Fi IPv4 |
-| `ModuleNotFoundError: server` | Run from `fileshare` folder; use `run_server.bat` |
+| Windows SmartScreen blocks the exe | More info → Run anyway (the exe is unsigned) |
 | Port in use | `netstat -ano \| findstr 8443` then `taskkill /PID <pid> /F` |
 | Slow uploads | PC on Ethernet, iPhone on 5 GHz; exclude `data_root` from antivirus scan |
 
 ## 11. Files to back up
 
-- `config.yaml` (secrets)
-- `data/fileshare.db` (users & grants)
-- `D:\FileShareData\` (or your `data_root`) — actual photos/videos
+The whole folder next to `weshare.exe`:
+
+- `config.yaml` (settings)
+- `data\fileshare.db` (users & grants)
+- `data\jwt_secret` (token signing secret; losing it only signs users out)
+- `data\files\` (or your `data_root`) — actual photos/videos
 
 ## Enable HTTPS (required for iPhone "Save to Photos")
 
@@ -236,11 +218,7 @@ tls_key_file: "certs/server.key"
 ```
 
 On the next start, a self-signed certificate covering this PC's LAN IPs is
-generated automatically (you can also pre-create it):
-
-```bat
-venv\Scripts\python scripts\generate_cert.py
-```
+generated automatically into `certs\`.
 
 The server now serves `https://<LAN-IP>:8443` (same port; the firewall rule
 from section 5 still applies).
@@ -259,21 +237,35 @@ Because the cert is self-signed, Safari shows a privacy warning the first time:
 
 ### Notes
 
-- The cert embeds the PC's current LAN IP. If that IP changes, regenerate it:
-  `python scripts\generate_cert.py --force`, then re-trust on the iPhone.
+- The cert embeds the PC's current LAN IP. If that IP changes, delete
+  `certs\server.crt` and `certs\server.key` and restart; then re-trust on the
+  iPhone. The native app pins the fingerprint instead, so it needs re-pairing
+  after a regeneration but never a profile.
 - The certificate is valid for 800 days (iOS rejects longer); regenerate before
   it expires.
 - `certs/` is git-ignored — the private key stays on the machine.
 
 ## Quick reference
 
-```bat
-cd C:\Apps\fileshare
-copy config.example.yaml config.yaml
-:: edit config.yaml  (set use_https: true for iPhone Save to Photos)
-run_server.bat
 ```
+1. C:\WeShare\weshare.exe  → double-click, save the admin password
+2. Server Control → Start, Open firewall
+3. Phone: WeShare app (auto-discovers) or https://<server-LAN-IPv4>:8443
+```
+
+## Appendix: run from source
+
+With Python 3.10+ and the repository checked out:
+
+```bat
+run_admin.bat      rem GUI + embedded server (python weshare.py)
+run_server.bat     rem headless (python -m server)
+```
+
+The repo root acts as the home folder, so `config.yaml`, `data\` and `certs\`
+are created there on first start. Build the exe with
+`powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1`.
 
 iPhone URL: `http://<server-LAN-IPv4>:8443` (or `https://…` when `use_https` is on)
 
-More detail: [README.md](README.md) · Native iOS later: [docs/IOS_CLIENT.md](docs/IOS_CLIENT.md)
+More detail: [README.md](README.md) · iOS/macOS app: [apple/README.md](apple/README.md) · API: [docs/IOS_CLIENT.md](docs/IOS_CLIENT.md)

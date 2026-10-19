@@ -1,29 +1,36 @@
-# Install Home Fileshare as a Windows Scheduled Task that starts at system boot.
-# No third-party tools required (this replaces the old NSSM-based approach).
-# Run from an elevated (Administrator) PowerShell.
+# Install WeShare as a Windows Scheduled Task that starts at system boot.
+# No third-party tools required. Run from an elevated (Administrator) PowerShell,
+# or use "Install autostart" in the admin app, which calls this script.
+#
+# Default: runs weshare.exe --serve from the folder that contains this script's
+# parent (or the given -InstallDir). Developers can point -Exe at a Python
+# interpreter with -ExeArgs '-m server'.
 param(
     [int]$Port = 8443,
-    [string]$InstallDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+    [string]$InstallDir = "",
+    [string]$Exe = "",
+    [string]$ExeArgs = "--serve"
 )
 
 $ErrorActionPreference = "Stop"
 $taskName = "HomeFileshare"
 
-# Prefer pythonw.exe so the server runs without a console window.
-$pythonw = Join-Path $InstallDir "venv\Scripts\pythonw.exe"
-$python = Join-Path $InstallDir "venv\Scripts\python.exe"
-if (Test-Path $pythonw) {
-    $exe = $pythonw
-} elseif (Test-Path $python) {
-    $exe = $python
-} else {
-    Write-Error "venv not found. Run run_server.bat once to create the venv and install dependencies."
-    exit 1
+if (-not $InstallDir) {
+    $InstallDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+}
+if (-not $Exe) {
+    $candidate = Join-Path $InstallDir "weshare.exe"
+    if (Test-Path $candidate) {
+        $Exe = $candidate
+    } else {
+        Write-Error "weshare.exe not found in $InstallDir. Pass -Exe <path>."
+        exit 1
+    }
 }
 
-$arguments = "-m uvicorn server.main:app --host 0.0.0.0 --port $Port --timeout-keep-alive 600"
+$arguments = "$ExeArgs --home `"$InstallDir`" --port $Port"
 
-$action = New-ScheduledTaskAction -Execute $exe -Argument $arguments -WorkingDirectory $InstallDir
+$action = New-ScheduledTaskAction -Execute $Exe -Argument $arguments -WorkingDirectory $InstallDir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 # Run as SYSTEM with highest privileges so it starts at boot without a logged-in user.
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
@@ -42,9 +49,10 @@ if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
 
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger `
     -Principal $principal -Settings $settings `
-    -Description "LAN photo/video file server" | Out-Null
+    -Description "WeShare LAN photo/video file server" | Out-Null
 
 Start-ScheduledTask -TaskName $taskName
 
 Write-Host "Scheduled task '$taskName' installed and started. It runs at every system boot."
-Write-Host "Ensure config.yaml exists in $InstallDir and open the firewall for port $Port."
+Write-Host "Command: $Exe $arguments"
+Write-Host "Make sure the firewall is open for TCP $Port and UDP 5353 (scripts/open_firewall.ps1)."

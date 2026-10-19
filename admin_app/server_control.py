@@ -1,7 +1,8 @@
-"""Run the file share server (uvicorn) as a managed subprocess.
+"""Run the file share server as a managed subprocess.
 
-The admin app spawns ``python -m uvicorn server.main:app`` and pipes
-combined stdout/stderr into an in-memory ring buffer that the UI tails.
+The admin app spawns the embedded server (``weshare.exe --serve`` when
+frozen, ``python -m server`` from source) and pipes combined stdout/stderr
+into an in-memory ring buffer that the UI tails.
 """
 
 from __future__ import annotations
@@ -11,37 +12,20 @@ import subprocess
 import sys
 import threading
 from collections import deque
-from pathlib import Path
 from typing import Callable, Deque, List, Optional
 
-from admin_app.paths import install_root, is_frozen, venv_python
+from admin_app.paths import install_root, is_frozen
 
 REPO_ROOT = install_root()
 
 LogCallback = Callable[[str], None]
 
 
-def _python_exe() -> str:
-    """Resolve the python interpreter used to run the server.
-
-    Prefers the local ``venv`` so it matches ``run_server.bat``. When running
-    as a frozen ``.exe`` we must NOT fall back to ``sys.executable`` (that is
-    the admin app itself, which would just open another admin window instead
-    of starting the server).
-    """
-    venv_py = venv_python()
-    if venv_py.is_file():
-        return str(venv_py)
-
+def server_command() -> List[str]:
+    """Command that runs the headless server with the same code as this app."""
     if is_frozen():
-        raise FileNotFoundError(
-            "Could not find the Python virtual environment at:\n"
-            f"  {venv_py}\n\n"
-            "Place HomeFileshareAdmin.exe inside the project folder (next to "
-            "the 'server' folder) and run run_server.bat once to create the "
-            "venv and install dependencies."
-        )
-    return sys.executable
+        return [sys.executable, "--serve"]
+    return [sys.executable, "-m", "server"]
 
 
 class ServerProcess:
@@ -83,34 +67,17 @@ class ServerProcess:
         if self.is_running():
             return
 
-        cmd = [
-            _python_exe(),
-            "-m",
-            "uvicorn",
-            "server.main:app",
-            "--host",
-            host,
-            "--port",
-            str(port),
-            "--timeout-keep-alive",
-            "600",
+        # The child bootstraps itself (config, cert, DB) and reads everything
+        # else from config.yaml in the shared home directory.
+        cmd = server_command() + [
+            "--home", str(REPO_ROOT),
+            "--host", host,
+            "--port", str(port),
         ]
-
-        if settings is not None and getattr(settings, "use_https", False):
-            from server.tls import ensure_server_cert
-
-            ssl_files = ensure_server_cert(settings)
-            if ssl_files:
-                cert_file, key_file = ssl_files
-                cmd += [
-                    "--ssl-certfile",
-                    cert_file,
-                    "--ssl-keyfile",
-                    key_file,
-                ]
 
         env = os.environ.copy()
         env.setdefault("PYTHONUNBUFFERED", "1")
+        env["WESHARE_HOME"] = str(REPO_ROOT)
 
         creationflags = 0
         if sys.platform == "win32":
