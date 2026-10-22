@@ -1,8 +1,10 @@
 import SwiftUI
 import WeShareKit
 
-/// First-run / add-server screen: pick a Bonjour result or type an address,
-/// probe `/server-info`, then confirm the TLS fingerprint.
+/// Launch / add-server screen. Shown at startup (nothing connects on its own):
+/// pick a paired server, scan for Bonjour servers on demand, or type an
+/// address, probe `/server-info`, then confirm the TLS fingerprint.
+/// Discovery is not started automatically; the user taps "Scan for servers".
 struct ServerSetupView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -17,13 +19,58 @@ struct ServerSetupView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !model.servers.isEmpty {
+                    Section {
+                        ForEach(model.servers) { s in
+                            Button {
+                                model.activate(s)
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    Image(systemName: s.isSecure ? "lock.fill" : "lock.open")
+                                    VStack(alignment: .leading) {
+                                        Text(s.name)
+                                        Text(s.displayAddress).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if s.id == model.activeServer?.id {
+                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                    } else if model.activeServer == nil, s.id == model.lastUsedServerID {
+                                        Text("Last used").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(probing)
+                        }
+                        .onDelete { idx in
+                            for i in idx { model.forgetServer(model.servers[i]) }
+                        }
+                    } header: {
+                        Text("Paired servers")
+                    } footer: {
+                        Text("Tap a server to connect. Nothing connects automatically when the app opens.")
+                    }
+                }
+
                 Section {
-                    if discovery.servers.isEmpty {
+                    if discovery.isBrowsing {
                         HStack {
                             ProgressView().controlSize(.small)
-                            Text(discovery.isBrowsing ? "Looking for servers on this network…" : "Starting discovery…")
+                            Text(discovery.servers.isEmpty ? "Looking for servers on this network…" : "Scanning…")
                                 .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Stop") { discovery.stop() }
+                                .buttonStyle(.borderless)
                         }
+                    } else {
+                        Button {
+                            discovery.start()
+                        } label: {
+                            Label(discovery.servers.isEmpty ? "Scan for servers" : "Scan again", systemImage: "magnifyingglass")
+                        }
+                        .disabled(probing)
                     }
                     ForEach(discovery.servers) { server in
                         Button {
@@ -49,7 +96,7 @@ struct ServerSetupView: View {
                     if let e = discovery.lastError {
                         Text("Discovery unavailable: \(e)")
                     } else {
-                        Text("Servers advertise themselves with Bonjour when the admin app's Bonjour option is on.")
+                        Text("Tap Scan to look for servers on this network. Servers advertise themselves with Bonjour when the admin app's Bonjour option is on.")
                     }
                 }
 
@@ -73,29 +120,6 @@ struct ServerSetupView: View {
                 } footer: {
                     Text("The admin app on the Windows PC shows the address and port (default 8443).")
                 }
-
-                if !model.servers.isEmpty {
-                    Section("Paired servers") {
-                        ForEach(model.servers) { s in
-                            Button {
-                                model.activate(s)
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    Image(systemName: s.isSecure ? "lock.fill" : "lock.open")
-                                    VStack(alignment: .leading) {
-                                        Text(s.name)
-                                        Text(s.displayAddress).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .onDelete { idx in
-                            for i in idx { model.forgetServer(model.servers[i]) }
-                        }
-                    }
-                }
             }
             .formStyle(.grouped)
             .navigationTitle("Connect to WeShare")
@@ -116,7 +140,6 @@ struct ServerSetupView: View {
                 }
             }
             .errorAlert($error)
-            .onAppear { discovery.start() }
             .onDisappear { discovery.stop() }
         }
     }

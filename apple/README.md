@@ -23,7 +23,7 @@ Command line equivalents:
 ```sh
 cd apple/WeShareKit && swift test                       # unit tests
 xcodebuild -project apple/WeShare.xcodeproj -scheme WeShare \
-  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=YES build
 xcodebuild -project apple/WeShare.xcodeproj -scheme WeShare \
   -destination 'platform=macOS' CODE_SIGN_IDENTITY=- build
 ```
@@ -37,7 +37,8 @@ WESHARE_TEST_URL=https://192.168.1.20:8443 WESHARE_TEST_USER=admin WESHARE_TEST_
 
 ## First launch
 
-1. The app lists servers found with Bonjour (`_weshare._tcp`); you can also
+1. Tap **Scan for servers** to list servers found with Bonjour
+   (`_weshare._tcp`); the app does not scan automatically. You can also
    type `host:port`. The Windows PC needs UDP 5353 open for discovery
    (the admin app's **Open firewall** button adds it) and TCP 8443 for everything else.
 2. The app fetches `/server-info` and shows the TLS certificate fingerprint.
@@ -48,6 +49,10 @@ WESHARE_TEST_URL=https://192.168.1.20:8443 WESHARE_TEST_USER=admin WESHARE_TEST_
    certificate; no profile has to be installed on the device.
 3. Sign in. A refresh token is kept in the Keychain, so you stay signed in
    for `refresh_token_expire_days` (90 by default) without re-entering the password.
+
+On later launches the app opens on the same screen with your paired servers
+listed at the top. It does not connect to any server until you tap one, so
+nothing times out if the PC is off or you are on another network.
 
 ## What it does
 

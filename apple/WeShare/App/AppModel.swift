@@ -36,13 +36,12 @@ final class AppModel {
         return session.isSignedIn ? .browsing : .signedOut
     }
 
+    /// The server used most recently. Nothing is connected automatically at
+    /// launch; the user picks a server from `ServerSetupView`.
+    var lastUsedServerID: UUID? { store.activeServerID }
+
     init() {
         servers = store.load()
-        if let id = store.activeServerID, let s = servers.first(where: { $0.id == id }) {
-            activate(s)
-        } else if let first = servers.first {
-            activate(first)
-        }
     }
 
     // MARK: - Servers
@@ -77,10 +76,10 @@ final class AppModel {
         servers = store.load()
         try? FileManager.default.removeItem(at: Downloader.cacheDirectory(for: server))
         if activeServer?.id == server.id {
+            // Fall back to the server list rather than silently connecting elsewhere.
             activeServer = nil
             session = nil
             thumbnails = nil
-            if let next = servers.first { activate(next) }
         }
     }
 
