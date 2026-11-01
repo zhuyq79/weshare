@@ -5,9 +5,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WeShareKit
 
-/// Drives the Photos and Files pickers and turns their results into local
-/// files ready for `TransferManager`. Photos are exported as the original
-/// resource (HEIC/MOV with the real filename) when the library allows it.
+/// Drives the Photos and Files pickers and turns their results into lazy
+/// upload requests for `TransferManager`. Nothing is copied until the queue
+/// reaches an item: a 5000-photo selection used to be exported to temp
+/// storage in one go (tens of GB), which filled the disk and killed the app.
+/// Photos are exported as the original resource (HEIC/MOV with the real
+/// filename) when the library allows it.
 @MainActor
 @Observable
 final class UploadCoordinator {
@@ -15,31 +18,48 @@ final class UploadCoordinator {
     var showFiles = false
     var photoSelection: [PhotosPickerItem] = []
     var error: UserError?
-    private(set) var preparingCount = 0
 
     func pickPhotos() { showPhotos = true }
     func pickFiles() { showFiles = true }
 
     // MARK: Photos
 
-    func export(_ items: [PhotosPickerItem]) async -> [TransferManager.UploadSource] {
-        preparingCount = items.count
-        defer { preparingCount = 0 }
-        var out: [TransferManager.UploadSource] = []
-        let authorized = await Self.ensurePhotoAccess()
-        for item in items {
-            do {
-                if authorized, let id = item.itemIdentifier, let source = try await Self.exportOriginal(localIdentifier: id) {
-                    out.append(source)
-                } else if let source = try await Self.exportTransferable(item) {
-                    out.append(source)
-                }
-            } catch {
-                self.error = UserError(error)
+    /// One request per picked item. The real filename is only known after export.
+    func requests(for items: [PhotosPickerItem]) -> [TransferManager.UploadRequest] {
+        items.map { item in
+            let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+            // Destination is filled in by TransferManager when it persists the queue.
+            let persistent = item.itemIdentifier.map {
+                TransferManager.PersistentUpload(assetLocalIdentifier: $0, directory: "", ifExists: .rename)
             }
-            preparingCount = max(0, preparingCount - 1)
+            return TransferManager.UploadRequest(displayName: isVideo ? "Video" : "Photo", persistent: persistent) {
+                try await Self.exportPhoto(item)
+            }
         }
-        return out
+    }
+
+    /// Rebuild a Photos upload saved by a previous run.
+    static func request(restoring saved: TransferManager.PersistentUpload) -> TransferManager.UploadRequest {
+        TransferManager.UploadRequest(displayName: "Photo", persistent: saved) {
+            guard await ensurePhotoAccess() else {
+                throw APIError.transport("Allow WeShare to access your Photos library in Settings.")
+            }
+            guard let source = try await exportOriginal(localIdentifier: saved.assetLocalIdentifier) else {
+                throw APIError.transport("This item is no longer in the Photos library")
+            }
+            return source
+        }
+    }
+
+    private static func exportPhoto(_ item: PhotosPickerItem) async throws -> TransferManager.UploadSource {
+        if await ensurePhotoAccess(), let id = item.itemIdentifier,
+           let source = try await exportOriginal(localIdentifier: id) {
+            return source
+        }
+        if let source = try await exportTransferable(item) {
+            return source
+        }
+        throw APIError.transport("This item could not be read from the Photos library")
     }
 
     private static func ensurePhotoAccess() async -> Bool {
@@ -91,26 +111,33 @@ final class UploadCoordinator {
 
     // MARK: Files
 
-    /// Copy user-selected files into our temp area so uploads do not depend
-    /// on the security-scoped access window of the picker.
-    nonisolated static func sources(fromFileURLs urls: [URL]) -> [TransferManager.UploadSource] {
-        var out: [TransferManager.UploadSource] = []
-        for url in urls {
+    /// One request per regular file (directories are skipped). The copy into
+    /// our temp area happens when the upload starts, so uploads do not depend
+    /// on the picker's security-scoped access window and a big selection is
+    /// not duplicated on disk all at once.
+    nonisolated static func requests(fromFileURLs urls: [URL]) -> [TransferManager.UploadRequest] {
+        urls.compactMap { url in
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
-            let name = FilenameRules.sanitized(url.lastPathComponent)
-            let dest = tempDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true).appendingPathComponent(name)
-            do {
-                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try FileManager.default.copyItem(at: url, to: dest)
-                out.append(TransferManager.UploadSource(fileURL: dest, filename: name, deleteWhenDone: true))
-            } catch {
-                continue
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+            return TransferManager.UploadRequest(displayName: url.lastPathComponent, estimatedSize: size) {
+                try await copyToTemp(url)
             }
         }
-        return out
+    }
+
+    nonisolated private static func copyToTemp(_ url: URL) async throws -> TransferManager.UploadSource {
+        try await Task.detached(priority: .utility) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let name = FilenameRules.sanitized(url.lastPathComponent)
+            let dest = tempDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true).appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: dest)
+            return TransferManager.UploadSource(fileURL: dest, filename: name, deleteWhenDone: true)
+        }.value
     }
 
     nonisolated static func tempDirectory() -> URL {
@@ -118,28 +145,37 @@ final class UploadCoordinator {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
+
+    /// Delete exports left behind by an earlier run. Queued uploads do not
+    /// survive a relaunch, so anything present at launch is garbage. Only the
+    /// entries that exist right now are removed, so an export started by this
+    /// run cannot be swept up.
+    nonisolated static func purgeStaleExports() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("weshare-uploads", isDirectory: true)
+        guard let stale = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for url in stale {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 }
 
 struct UploadPickersModifier: ViewModifier {
     @Bindable var coordinator: UploadCoordinator
-    let onSources: ([TransferManager.UploadSource]) -> Void
+    let onRequests: ([TransferManager.UploadRequest]) -> Void
 
     func body(content: Content) -> some View {
         content
             .photosPicker(
                 isPresented: $coordinator.showPhotos,
                 selection: $coordinator.photoSelection,
-                maxSelectionCount: 50,
+                maxSelectionCount: 10_000,
                 matching: .any(of: [.images, .videos]),
                 photoLibrary: .shared()
             )
             .onChange(of: coordinator.photoSelection) { _, items in
                 guard !items.isEmpty else { return }
-                Task {
-                    let sources = await coordinator.export(items)
-                    coordinator.photoSelection = []
-                    if !sources.isEmpty { onSources(sources) }
-                }
+                onRequests(coordinator.requests(for: items))
+                coordinator.photoSelection = []
             }
             .fileImporter(
                 isPresented: $coordinator.showFiles,
@@ -148,33 +184,17 @@ struct UploadPickersModifier: ViewModifier {
             ) { result in
                 switch result {
                 case .success(let urls):
-                    Task.detached {
-                        let sources = UploadCoordinator.sources(fromFileURLs: urls)
-                        await MainActor.run { if !sources.isEmpty { onSources(sources) } }
-                    }
+                    let requests = UploadCoordinator.requests(fromFileURLs: urls)
+                    if !requests.isEmpty { onRequests(requests) }
                 case .failure(let err):
                     coordinator.error = UserError(err)
                 }
             }
-            .overlay(alignment: .bottom) {
-                if coordinator.preparingCount > 0 {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Preparing \(coordinator.preparingCount) item\(coordinator.preparingCount == 1 ? "" : "s") from Photos…")
-                            .font(.callout)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.default, value: coordinator.preparingCount)
     }
 }
 
 extension View {
-    func uploadPickers(_ coordinator: UploadCoordinator, onSources: @escaping ([TransferManager.UploadSource]) -> Void) -> some View {
-        modifier(UploadPickersModifier(coordinator: coordinator, onSources: onSources))
+    func uploadPickers(_ coordinator: UploadCoordinator, onRequests: @escaping ([TransferManager.UploadRequest]) -> Void) -> some View {
+        modifier(UploadPickersModifier(coordinator: coordinator, onRequests: onRequests))
     }
 }

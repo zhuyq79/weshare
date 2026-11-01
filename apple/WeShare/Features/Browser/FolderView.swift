@@ -12,6 +12,7 @@ struct FolderView: View {
     @State private var pendingDelete: FileEntry?
     @State private var uploads = UploadCoordinator()
     @State private var saver = SaveCoordinator()
+    @State private var reloadTask: Task<Void, Never>?
 
     enum Layout: String { case grid, list }
 
@@ -49,10 +50,10 @@ struct FolderView: View {
             .task { if !vm.loadedOnce { await vm.load() } }
             .refreshable { await vm.load() }
             .onReceive(NotificationCenter.default.publisher(for: .weshareFolderDidChange)) { note in
-                if note.userInfo?["path"] as? String == vm.path {
-                    Task { await vm.load() }
-                }
+                guard note.userInfo?["path"] as? String == vm.path else { return }
+                scheduleReload()
             }
+            .onDisappear { reloadTask?.cancel(); reloadTask = nil }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .newFolder:
@@ -90,17 +91,29 @@ struct FolderView: View {
             .errorAlert($vm.error)
             .errorAlert($uploads.error)
             .errorAlert($saver.error)
-            .uploadPickers(uploads) { sources in
-                transfers.enqueueUploads(sources, to: vm.path)
+            .uploadPickers(uploads) { requests in
+                transfers.enqueueUploads(requests, to: vm.path)
             }
             .savePresenters(saver)
             #if os(macOS)
             .dropDestination(for: URL.self) { urls, _ in
                 guard vm.canWrite else { return false }
-                transfers.enqueueUploads(UploadCoordinator.sources(fromFileURLs: urls), to: vm.path)
+                transfers.enqueueUploads(UploadCoordinator.requests(fromFileURLs: urls), to: vm.path)
                 return true
             }
             #endif
+    }
+
+    /// Uploads post a change notification per completed file. During a bulk
+    /// upload that is several per second, each of which would re-list a folder
+    /// that keeps growing; coalesce them into one reload every second or so.
+    private func scheduleReload() {
+        guard reloadTask == nil else { return }
+        reloadTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { await vm.load() }
+            reloadTask = nil
+        }
     }
 
     @ViewBuilder

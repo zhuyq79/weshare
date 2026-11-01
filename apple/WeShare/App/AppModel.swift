@@ -42,6 +42,9 @@ final class AppModel {
 
     init() {
         servers = store.load()
+        // Exports left by a previous run (crash, force quit) are useless now
+        // and can be very large; reclaim the space off the main thread.
+        Task.detached(priority: .utility) { UploadCoordinator.purgeStaleExports() }
     }
 
     // MARK: - Servers

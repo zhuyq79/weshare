@@ -40,6 +40,11 @@ struct ThumbnailView: View {
             }
         }
         .clipped()
+        // Lazy grids keep every cell that has ever been shown. Drop the decoded
+        // bitmap when a cell scrolls away; it comes back from the memory/disk
+        // cache the moment the cell reappears. Without this, scrolling through
+        // a folder of thousands of photos grows memory without bound.
+        .onDisappear { image = nil }
         .task(id: ThumbnailCache.key(for: entry, size: size)) {
             guard entry.type == .image, let cache = model.thumbnails else {
                 failed = true
