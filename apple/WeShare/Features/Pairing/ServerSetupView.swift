@@ -16,6 +16,9 @@ struct ServerSetupView: View {
     @State private var pending: PairingProbe.Result?
     @State private var error: UserError?
 
+    /// Where the Windows server app (weshare.exe) can be downloaded.
+    private static let serverDownloadURL = URL(string: "https://github.com/zhuyq79/weshare/tree/main/dist")!
+
     var body: some View {
         NavigationStack {
             Form {
@@ -119,6 +122,27 @@ struct ServerSetupView: View {
                     Text("Or enter an address")
                 } footer: {
                     Text("The admin app on the Windows PC shows the address and port (default 8443).")
+                }
+
+                Section {
+                    Link(destination: Self.serverDownloadURL) {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text("Download weshare.exe")
+                                Text("github.com/zhuyq79/weshare/tree/main/dist")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "arrow.down.circle")
+                        }
+                    }
+                    ShareLink(item: Self.serverDownloadURL) {
+                        Label("Send the link to your PC", systemImage: "square.and.arrow.up")
+                    }
+                } header: {
+                    Text("Get the server app")
+                } footer: {
+                    Text("WeShare needs its server running on a Windows PC on the same network. Open this link on the PC, download weshare.exe and double-click it.")
                 }
             }
             .formStyle(.grouped)

@@ -72,7 +72,6 @@ private struct MediaPage: View {
     @State private var localURL: URL?
     @State private var image: PlatformImage?
     @State private var error: String?
-    @State private var progress: Double?
 
     var body: some View {
         ZStack {
@@ -85,13 +84,7 @@ private struct MediaPage: View {
                 ContentUnavailableView("Could not load", systemImage: "exclamationmark.triangle", description: Text(error))
                     .foregroundStyle(.white)
             } else {
-                VStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(maxWidth: 200)
-                    Text(progress.map { "\(Int($0 * 100))%" } ?? "Loading…")
-                        .foregroundStyle(.secondary)
-                }
-                .tint(.white)
+                DownloadProgressIndicator(path: entry.path)
             }
         }
         .task { await load() }
@@ -112,6 +105,24 @@ private struct MediaPage: View {
         } catch {
             if !(error is CancellationError) { self.error = error.localizedDescription }
         }
+    }
+}
+
+/// Shows how far the download of the previewed file is. A view of its own so
+/// that progress updates redraw only this, not the photo or video player.
+private struct DownloadProgressIndicator: View {
+    @Environment(TransferManager.self) private var transfers
+    let path: String
+
+    var body: some View {
+        let progress = transfers.downloadFraction(of: path)
+        VStack(spacing: 12) {
+            ProgressView(value: progress)
+                .frame(maxWidth: 200)
+            Text(progress.map { "\(Int($0 * 100))%" } ?? "Loading…")
+                .foregroundStyle(.secondary)
+        }
+        .tint(.white)
     }
 }
 

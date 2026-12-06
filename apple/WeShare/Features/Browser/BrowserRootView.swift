@@ -61,6 +61,9 @@ struct BrowserRootView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            TransferProgressBar { showTransfers = true }
+        }
         .task { await loadRoots() }
         .sheet(isPresented: $showTransfers) {
             TransfersView()

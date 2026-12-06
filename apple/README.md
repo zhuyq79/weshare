@@ -50,6 +50,10 @@ WESHARE_TEST_URL=https://192.168.1.20:8443 WESHARE_TEST_USER=admin WESHARE_TEST_
 3. Sign in. A refresh token is kept in the Keychain, so you stay signed in
    for `refresh_token_expire_days` (90 by default) without re-entering the password.
 
+The bottom of this screen links to the Windows server app
+(`weshare.exe`, <https://github.com/zhuyq79/weshare/tree/main/dist>) with a
+Share button for sending the link to the PC.
+
 On later launches the app opens on the same screen with your paired servers
 listed at the top. It does not connect to any server until you tap one, so
 nothing times out if the PC is off or you are on another network.
@@ -62,7 +66,8 @@ nothing times out if the PC is off or you are on another network.
 - Upload from Photos (originals are sent, keeping HEIC/MOV and the original filename), from Files, or by dragging onto the window on macOS.
   Files larger than 4 MiB use the resumable multipart API with up to `max_parallel_parts` chunks in flight and a SHA-256 check on completion.
 - New folder, rename, move, delete (when the grant allows writing).
-- Transfers sheet with progress, cancel and retry.
+- Overall progress bar at the bottom of the browser while anything is transferring: files uploaded out of the total, failures, estimated time left, and the percentage of a running download. Tap it for the Transfers sheet.
+- Transfers sheet with the same summary, per-file progress, cancel and retry.
 - Multiple servers can be paired; switch from the account menu.
 
 ## Info.plist / entitlements

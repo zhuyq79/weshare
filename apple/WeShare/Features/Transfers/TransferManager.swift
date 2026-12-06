@@ -44,6 +44,8 @@ final class TransferManager {
         var bytesDone: Int64 = 0
         var bytesTotal: Int64?
         var localURL: URL?
+        /// Upload batch the item was queued in; see `uploadProgress(at:)`.
+        var batch = 0
 
         var fraction: Double? {
             guard let total = bytesTotal, total > 0 else { return nil }
@@ -67,6 +69,7 @@ final class TransferManager {
         cancelAll()
         items.removeAll()
         requests.removeAll()
+        resetUploadBatch()
         self.client = client
         self.server = server
         restorePersistedUploads(for: server)
@@ -116,9 +119,11 @@ final class TransferManager {
     }
 
     func enqueueUploads(_ requests: [UploadRequest], to directory: String, ifExists: IfExists = .rename) {
+        if !requests.isEmpty, !hasUnfinishedUploads { beginUploadBatch() }
         for r in requests {
             var item = Item(name: r.displayName, kind: .upload, remotePath: directory)
             item.bytesTotal = r.estimatedSize
+            item.batch = uploadBatch
             items.append(item)
             self.requests[item.id] = r
             pendingUploads.append(PendingUpload(id: item.id, directory: directory, ifExists: ifExists))
@@ -154,7 +159,10 @@ final class TransferManager {
     /// Called when the app leaves the foreground. iOS suspends us shortly
     /// after, so stop pulling new work; the caller uses the remaining
     /// background time to let in-flight uploads finish.
-    func holdQueue() { isHeld = true }
+    func holdQueue() {
+        isHeld = true
+        batchClock?.pause(at: Date())
+    }
 
     /// Background time is about to run out: cancel the in-flight uploads and
     /// put them back at the head of the queue. They restart from scratch when
@@ -169,6 +177,7 @@ final class TransferManager {
 
     func resumeQueue() {
         isHeld = false
+        batchClock?.resume(at: Date())
         pumpUploads()
     }
 
@@ -378,6 +387,7 @@ final class TransferManager {
         }
         pendingUploads.removeAll { $0.id == id }
         schedulePersist()
+        uploadDidSettle()
     }
 
     func cancelAll() {
@@ -391,6 +401,7 @@ final class TransferManager {
         }
         runningUploads = 0
         schedulePersist()
+        uploadDidSettle()
     }
 
     func retry(_ id: UUID) {
@@ -402,6 +413,19 @@ final class TransferManager {
     }
 
     func clearFinished() {
+        if hasUnfinishedUploads {
+            // The batch is still running: remember what its cleared rows
+            // contributed so "123 of 1,000" does not shrink.
+            for item in items where item.kind == .upload && item.batch == uploadBatch {
+                switch item.state {
+                case .done: clearedSucceeded += 1
+                case .failed: clearedFailed += 1
+                case .queued, .running, .cancelled: break
+                }
+            }
+        } else {
+            resetUploadBatch()
+        }
         for item in items where item.state.isFinished { requests[item.id] = nil }
         items.removeAll { $0.state.isFinished }
     }
@@ -427,6 +451,118 @@ final class TransferManager {
         if items[i].state == .cancelled && state != .cancelled { return }
         items[i].state = state
         if state == .done, let total = items[i].bytesTotal { items[i].bytesDone = total }
-        if items[i].kind == .upload { schedulePersist() }
+        if items[i].kind == .upload {
+            schedulePersist()
+            uploadDidSettle()
+        }
+    }
+
+    // MARK: - Overall progress
+
+    /// Uploads queued while others are still pending join the same batch, so
+    /// "123 of 1,000" keeps counting across several picker selections and
+    /// starts over once everything has finished.
+    private var uploadBatch = 0
+    /// Running while the current batch is; nil between batches.
+    private var batchClock: ActiveStopwatch?
+    /// Results of this batch's rows that "Clear Finished" already removed.
+    private var clearedSucceeded = 0
+    private var clearedFailed = 0
+    /// True for a few seconds after a batch ends, so its result is seen.
+    private(set) var showsUploadResult = false
+    private var uploadResultTask: Task<Void, Never>?
+
+    private var hasUnfinishedUploads: Bool {
+        items.contains { $0.kind == .upload && !$0.state.isFinished }
+    }
+
+    /// Progress of the current upload batch, or of the last one until its
+    /// rows are cleared. Nil when there is nothing to report.
+    func uploadProgress(at now: Date = Date()) -> BatchProgress? {
+        var progress = BatchProgress()
+        progress.succeeded = clearedSucceeded
+        progress.failed = clearedFailed
+        progress.total = clearedSucceeded + clearedFailed
+        for item in items where item.kind == .upload && item.batch == uploadBatch {
+            switch item.state {
+            case .queued:
+                progress.total += 1
+            case .running:
+                progress.total += 1
+                progress.inFlightWork += item.fraction ?? 0
+            case .done:
+                progress.total += 1
+                progress.succeeded += 1
+            case .failed:
+                progress.total += 1
+                progress.failed += 1
+            case .cancelled:
+                break
+            }
+        }
+        guard progress.total > 0 else { return nil }
+        progress.elapsed = batchClock?.elapsed(at: now) ?? 0
+        return progress
+    }
+
+    struct DownloadSummary: Equatable {
+        var count: Int
+        /// The file's name when exactly one is downloading.
+        var name: String?
+        /// Nil when a size is unknown.
+        var fraction: Double?
+    }
+
+    /// The downloads running right now, or nil when there are none.
+    var downloadSummary: DownloadSummary? {
+        let running = items.filter { $0.kind == .download && $0.state == .running }
+        guard let first = running.first else { return nil }
+        var done: Int64 = 0, total: Int64 = 0, sizesKnown = true
+        for item in running {
+            done += item.bytesDone
+            if let size = item.bytesTotal, size > 0 { total += size } else { sizesKnown = false }
+        }
+        return DownloadSummary(
+            count: running.count,
+            name: running.count == 1 ? first.name : nil,
+            fraction: sizesKnown ? min(1, Double(done) / Double(total)) : nil
+        )
+    }
+
+    /// Progress (0...1) of the running download of a server file, if any.
+    func downloadFraction(of path: String) -> Double? {
+        items.last { $0.kind == .download && $0.remotePath == path && $0.state == .running }?.fraction
+    }
+
+    private func beginUploadBatch() {
+        resetUploadBatch()
+        uploadBatch += 1
+        batchClock = ActiveStopwatch(startedAt: Date(), paused: isHeld)
+    }
+
+    private func resetUploadBatch() {
+        batchClock = nil
+        clearedSucceeded = 0
+        clearedFailed = 0
+        showsUploadResult = false
+        uploadResultTask?.cancel()
+        uploadResultTask = nil
+    }
+
+    /// An upload reached a final state. When it was the batch's last one,
+    /// keep the result on screen for a moment.
+    private func uploadDidSettle() {
+        guard batchClock != nil, !hasUnfinishedUploads else { return }
+        batchClock = nil
+        // Nothing to announce when every item was cancelled.
+        guard let result = uploadProgress(), result.finished > 0 else { return }
+        showsUploadResult = true
+        uploadResultTask?.cancel()
+        uploadResultTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.showsUploadResult = false
+            self?.uploadResultTask = nil
+        }
     }
 }

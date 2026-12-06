@@ -8,6 +8,7 @@ struct TransfersView: View {
     var body: some View {
         NavigationStack {
             List {
+                summary
                 if transfers.items.isEmpty {
                     ContentUnavailableView("No transfers", systemImage: "arrow.up.arrow.down.circle",
                                            description: Text("Uploads and downloads will appear here."))
@@ -39,6 +40,19 @@ struct TransfersView: View {
                     Button("Clear Finished") { transfers.clearFinished() }
                         .disabled(!transfers.items.contains { $0.state.isFinished })
                 }
+            }
+        }
+    }
+
+    /// Overall progress, above the per-file rows.
+    @ViewBuilder
+    private var summary: some View {
+        let upload = transfers.uploadProgress()
+        let download = transfers.downloadSummary
+        if upload != nil || download != nil {
+            Section {
+                if let upload { UploadProgressSummary(progress: upload) }
+                if let download { DownloadProgressSummary(summary: download) }
             }
         }
     }
